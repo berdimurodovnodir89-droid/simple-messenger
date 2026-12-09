@@ -29,7 +29,7 @@ jobs:
 
       - name: Android papkasini yaratish
         run: |
-          flutter create --org com.nodirdev --project-name simple_messenger --platforms android .
+          flutter create --org com.nodirdev --project-name simple_messenger --platforms android,web .
           rm -rf test
           sed -i 's/android:label="[^"]*"/android:label="Simple Messenger"/' android/app/src/main/AndroidManifest.xml
 
@@ -43,6 +43,11 @@ jobs:
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk Simple_Messenger_arm64-v8a.apk
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk Simple_Messenger_x86_64.apk
 
+      - name: Web versiya
+        run: |
+          flutter build web --release --no-web-resources-cdn
+          cd build/web && zip -qr ../../Simple_Messenger_web.zip .
+
       - uses: actions/upload-artifact@v4
         with:
           name: Simple-Messenger-APK
@@ -53,4 +58,6 @@ jobs:
         with:
           tag_name: v2.0.${{ github.run_number }}
           name: Simple Messenger v2.0.${{ github.run_number }}
-          files: Simple_Messenger*.apk
+          files: |
+            Simple_Messenger*.apk
+            Simple_Messenger_web.zip
