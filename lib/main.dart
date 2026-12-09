@@ -51,9 +51,13 @@ class TgColors {
       Theme.of(context).brightness == Brightness.dark;
 }
 
-const String kMyName = 'Nodir Berdimurodov';
-const String kMyUsername = '@nodirdev';
-const String kMyPhoto = 'assets/profile.jpg';
+// Profil: --dart-define=PROFILE=islom bilan yig'ilsa Aminjonov Islom
+const String kProfile = String.fromEnvironment('PROFILE', defaultValue: 'nodir');
+const bool kIslom = kProfile == 'islom';
+const String kMyName = kIslom ? 'Aminjonov Islom' : 'Nodir Berdimurodov';
+const String kMyUsername = kIslom ? 'ATS 23-07' : '@nodirdev';
+const String kMyPhoto = kIslom ? 'assets/islom.jpg' : 'assets/profile.jpg';
+const String kMyInitials = kIslom ? 'AI' : 'NB';
 
 // =====================================================================
 // YORDAMCHI FUNKSIYALAR
@@ -1463,14 +1467,16 @@ class MyProfilePage extends StatelessWidget {
                       ),
                     ),
                   ),
-                  info(kMyUsername, 'Foydalanuvchi nomi', onTap: () {
-                    Clipboard.setData(const ClipboardData(text: kMyUsername));
-                    toast(context, 'Foydalanuvchi nomi nusxalandi');
-                  }),
+                  if (!kIslom)
+                    info(kMyUsername, 'Foydalanuvchi nomi', onTap: () {
+                      Clipboard.setData(const ClipboardData(text: kMyUsername));
+                      toast(context, 'Foydalanuvchi nomi nusxalandi');
+                    }),
                   info('Kompyuter injiniringi talabasi 👨‍💻', 'Bio'),
                   info('TATU Samarqand filiali', 'O‘qish joyi'),
                   info('ATS 23-07', 'Guruh'),
-                  info('Python · Django · FastAPI · Flutter', 'Ko‘nikmalar'),
+                  if (!kIslom)
+                    info('Python · Django · FastAPI · Flutter', 'Ko‘nikmalar'),
                 ],
               ),
             ),
