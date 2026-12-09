@@ -1,19 +1,17 @@
 name: simple_messenger
 description: "Simple Messenger - Flutter amaliy mashg'ulot (Nodir Berdimurodov)"
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
-  sdk: '>=3.0.0 <4.0.0'
+  sdk: '>=3.4.0 <4.0.0'
 
 dependencies:
   flutter:
     sdk: flutter
-  cupertino_icons: ^1.0.8
-
-dev_dependencies:
-  flutter_test:
-    sdk: flutter
+  shared_preferences: ^2.3.2
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/profile.jpg
