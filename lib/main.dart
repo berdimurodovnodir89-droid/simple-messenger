@@ -1,465 +1,558 @@
 // Simple Messenger — Flutter amaliy mashg'ulot
-// Muallif: Nodir Berdimurodov (TATU SF, ATS 23-07)
+// Muallif: Nodir Berdimurodov (TATU Samarqand filiali, ATS 23-07)
+//
+// Imkoniyatlar: Telegram uslubidagi dizayn, kontaktlarni telefon raqami bilan
+// saqlash, chat, javob berish (reply), emoji, tungi rejim, ma'lumotlarni
+// qurilmada saqlash (shared_preferences).
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Store.instance.load();
   runApp(const MessengerApp());
 }
 
-// ===================== RANGLAR =====================
-const Color kPrimary = Color(0xFF4F46E5); // indigo
-const Color kSecondary = Color(0xFF06B6D4); // cyan
-const LinearGradient kGradient = LinearGradient(
-  colors: [kPrimary, kSecondary],
-  begin: Alignment.topLeft,
-  end: Alignment.bottomRight,
-);
+// =====================================================================
+// RANGLAR (Telegram palitrasi)
+// =====================================================================
+class TgColors {
+  static const Color primary = Color(0xFF3390EC);
+  static const Color appBarLight = Color(0xFF517DA2);
+  static const Color appBarDark = Color(0xFF212D3B);
+  static const Color bgDark = Color(0xFF17212B);
+  static const Color chatBgDark = Color(0xFF0E1621);
+  static const Color outLight = Color(0xFFEFFEDD);
+  static const Color outDark = Color(0xFF2B5278);
+  static const Color inDark = Color(0xFF182533);
+  static const Color green = Color(0xFF4FAE4E);
+  static const Color online = Color(0xFF4DCB5B);
 
-// ===================== ILOVA =====================
-class MessengerApp extends StatefulWidget {
-  const MessengerApp({super.key});
+  static const List<Color> avatars = [
+    Color(0xFFE17076),
+    Color(0xFFFAA774),
+    Color(0xFFA695E7),
+    Color(0xFF7BC862),
+    Color(0xFF6EC9CB),
+    Color(0xFF65AADD),
+    Color(0xFFEE7AAE),
+  ];
 
-  @override
-  State<MessengerApp> createState() => _MessengerAppState();
-}
+  static Color appBar(BuildContext context) =>
+      isDark(context) ? appBarDark : appBarLight;
 
-class _MessengerAppState extends State<MessengerApp> {
-  ThemeMode themeMode = ThemeMode.light;
-
-  void toggleTheme() {
-    setState(() {
-      themeMode =
-          themeMode == ThemeMode.light ? ThemeMode.dark : ThemeMode.light;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'Simple Messenger',
-      themeMode: themeMode,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(seedColor: kPrimary),
-        scaffoldBackgroundColor: const Color(0xFFF4F6FB),
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: kPrimary,
-          brightness: Brightness.dark,
-        ),
-        scaffoldBackgroundColor: const Color(0xFF0F172A),
-      ),
-      home: SplashPage(onToggleTheme: toggleTheme),
-    );
-  }
-}
-
-// ===================== MODELLAR =====================
-class Message {
-  Message({
-    required this.text,
-    required this.isMe,
-    required this.time,
-    this.isRead = false,
-  });
-
-  final String text;
-  final bool isMe;
-  final DateTime time;
-  bool isRead;
-}
-
-class Contact {
-  Contact({
-    required this.name,
-    required this.color,
-    required this.status,
-    required this.messages,
-    this.unread = 0,
-  });
-
-  final String name;
-  final Color color;
-  final String status;
-  final List<Message> messages;
-  int unread;
-
-  String get initials {
-    final parts = name.trim().split(' ');
-    if (parts.length == 1) return parts[0].substring(0, 1).toUpperCase();
-    return (parts[0].substring(0, 1) + parts[1].substring(0, 1)).toUpperCase();
-  }
-
-  Message? get lastMessage => messages.isEmpty ? null : messages.last;
+  static bool isDark(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark;
 }
 
 const String kMyName = 'Nodir Berdimurodov';
 const String kMyUsername = '@nodirdev';
+const String kMyPhoto = 'assets/profile.jpg';
 
-String formatTime(DateTime t) {
-  final h = t.hour.toString().padLeft(2, '0');
-  final m = t.minute.toString().padLeft(2, '0');
-  return '$h:$m';
-}
+// =====================================================================
+// YORDAMCHI FUNKSIYALAR
+// =====================================================================
+String two(int n) => n.toString().padLeft(2, '0');
 
-DateTime todayAt(int h, int m) {
+String hhmm(DateTime t) => '${two(t.hour)}:${two(t.minute)}';
+
+const List<String> kMonths = [
+  'yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun',
+  'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr',
+];
+
+const List<String> kWeekDays = ['Du', 'Se', 'Ch', 'Pa', 'Ju', 'Sh', 'Ya'];
+
+bool sameDay(DateTime a, DateTime b) =>
+    a.year == b.year && a.month == b.month && a.day == b.day;
+
+String dayLabel(DateTime d) {
   final now = DateTime.now();
-  return DateTime(now.year, now.month, now.day, h, m);
+  if (sameDay(d, now)) return 'Bugun';
+  if (sameDay(d, now.subtract(const Duration(days: 1)))) return 'Kecha';
+  final base = '${d.day}-${kMonths[d.month - 1]}';
+  return d.year == now.year ? base : '$base ${d.year}';
 }
 
-List<Contact> createContacts() {
+String listTimeLabel(DateTime d) {
+  final now = DateTime.now();
+  if (sameDay(d, now)) return hhmm(d);
+  if (now.difference(d).inDays < 7) return kWeekDays[d.weekday - 1];
+  return '${two(d.day)}.${two(d.month)}.${d.year % 100}';
+}
+
+String formatPhone(String p) {
+  if (p.length != 9) return '+998 $p';
+  return '+998 ${p.substring(0, 2)} ${p.substring(2, 5)} '
+      '${p.substring(5, 7)} ${p.substring(7, 9)}';
+}
+
+DateTime msgDate(Map<String, dynamic> m) =>
+    DateTime.tryParse((m['date'] as String?) ?? '') ?? DateTime.now();
+
+/// Yangi xabar (hujjatdagi kabi Map ko'rinishida: text, isMe, time)
+Map<String, dynamic> newMessage(
+  String text,
+  bool isMe, {
+  DateTime? at,
+  bool read = false,
+  String? reply,
+  String? replyName,
+}) {
+  final t = at ?? DateTime.now();
+  return {
+    'text': text,
+    'isMe': isMe,
+    'time': hhmm(t),
+    'date': t.toIso8601String(),
+    'read': read,
+    if (reply != null) 'reply': reply,
+    if (replyName != null) 'replyName': replyName,
+  };
+}
+
+void toast(BuildContext context, String text) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
+    );
+}
+
+// =====================================================================
+// MODEL: KONTAKT (chat)
+// =====================================================================
+class Contact {
+  Contact({
+    required this.id,
+    required this.firstName,
+    this.lastName = '',
+    required this.phone,
+    required this.colorIndex,
+    List<Map<String, dynamic>>? messages,
+    this.unread = 0,
+    this.online = false,
+    this.isSelf = false,
+  }) : messages = messages ?? [];
+
+  factory Contact.self() => Contact(
+        id: 'self',
+        firstName: 'Saqlangan xabarlar',
+        phone: '',
+        colorIndex: 5,
+        isSelf: true,
+      );
+
+  factory Contact.fromJson(Map<String, dynamic> j) => Contact(
+        id: (j['id'] as String?) ?? '${DateTime.now().microsecondsSinceEpoch}',
+        firstName: (j['firstName'] as String?) ?? '',
+        lastName: (j['lastName'] as String?) ?? '',
+        phone: (j['phone'] as String?) ?? '',
+        colorIndex: (j['colorIndex'] as num?)?.toInt() ?? 0,
+        messages: ((j['messages'] as List<dynamic>?) ?? [])
+            .map((m) => Map<String, dynamic>.from(m as Map))
+            .toList(),
+        unread: (j['unread'] as num?)?.toInt() ?? 0,
+        online: (j['online'] as bool?) ?? false,
+        isSelf: (j['isSelf'] as bool?) ?? false,
+      );
+
+  final String id;
+  String firstName;
+  String lastName;
+  String phone;
+  final int colorIndex;
+  final List<Map<String, dynamic>> messages;
+  int unread;
+  bool online;
+  final bool isSelf;
+
+  String get name =>
+      isSelf ? 'Saqlangan xabarlar' : '$firstName $lastName'.trim();
+
+  String get initials {
+    final a = firstName.trim();
+    final b = lastName.trim();
+    final s = (a.isNotEmpty ? a[0] : '') + (b.isNotEmpty ? b[0] : '');
+    return s.isEmpty ? '?' : s.toUpperCase();
+  }
+
+  Color get color => TgColors.avatars[colorIndex % TgColors.avatars.length];
+
+  String get status {
+    if (isSelf) return '';
+    return online ? 'online' : 'yaqinda tarmoqda edi';
+  }
+
+  Map<String, dynamic>? get last => messages.isEmpty ? null : messages.last;
+
+  DateTime get lastDate => last == null ? DateTime(2000) : msgDate(last!);
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'firstName': firstName,
+        'lastName': lastName,
+        'phone': phone,
+        'colorIndex': colorIndex,
+        'messages': messages,
+        'unread': unread,
+        'online': online,
+        'isSelf': isSelf,
+      };
+}
+
+// =====================================================================
+// MA'LUMOTLAR OMBORI (qurilmada saqlanadi)
+// =====================================================================
+class Store extends ChangeNotifier {
+  Store._();
+  static final Store instance = Store._();
+
+  static const String _key = 'simple_messenger_data_v2';
+  static const String _darkKey = 'simple_messenger_dark';
+
+  final ValueNotifier<bool> dark = ValueNotifier<bool>(false);
+  List<Contact> contacts = [];
+  SharedPreferences? _prefs;
+
+  Future<void> load() async {
+    try {
+      _prefs = await SharedPreferences.getInstance();
+      dark.value = _prefs!.getBool(_darkKey) ?? false;
+      final raw = _prefs!.getString(_key);
+      if (raw != null) {
+        final list = jsonDecode(raw) as List<dynamic>;
+        contacts = list
+            .map((e) => Contact.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList();
+      }
+    } catch (_) {
+      contacts = [];
+    }
+    if (contacts.isEmpty) contacts = seedContacts();
+    if (!contacts.any((c) => c.isSelf)) contacts.insert(0, Contact.self());
+  }
+
+  void save() {
+    notifyListeners();
+    _prefs?.setString(
+      _key,
+      jsonEncode(contacts.map((c) => c.toJson()).toList()),
+    );
+  }
+
+  void toggleDark() {
+    dark.value = !dark.value;
+    _prefs?.setBool(_darkKey, dark.value);
+  }
+
+  void addContact(Contact c) {
+    contacts.add(c);
+    save();
+  }
+
+  void removeContact(Contact c) {
+    contacts.remove(c);
+    save();
+  }
+
+  Contact? findByPhone(String phone) {
+    for (final c in contacts) {
+      if (!c.isSelf && c.phone == phone) return c;
+    }
+    return null;
+  }
+
+  Contact get self => contacts.firstWhere((c) => c.isSelf);
+
+  List<Contact> get sortedChats {
+    final list = [...contacts];
+    list.sort((a, b) => b.lastDate.compareTo(a.lastDate));
+    return list;
+  }
+
+  List<Contact> get sortedContacts {
+    final list = contacts.where((c) => !c.isSelf).toList();
+    list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return list;
+  }
+}
+
+List<Contact> seedContacts() {
+  final now = DateTime.now();
+  DateTime at(int daysAgo, int h, int m) =>
+      DateTime(now.year, now.month, now.day - daysAgo, h, m);
+
   return [
+    Contact.self()
+      ..messages.add(newMessage(
+        'Bu yerga o‘zingiz uchun eslatmalar yozishingiz mumkin 📌',
+        true,
+        at: at(1, 20, 15),
+        read: true,
+      )),
     Contact(
-      name: 'Ali Valiyev',
-      color: const Color(0xFF4F46E5),
-      status: 'Online',
-      unread: 1,
+      id: 'c1',
+      firstName: 'Ali',
+      lastName: 'Valiyev',
+      phone: '901234567',
+      colorIndex: 5,
+      online: true,
       messages: [
-        Message(text: 'Assalomu alaykum!', isMe: false, time: todayAt(9, 0)),
-        Message(
-            text: 'Va alaykum assalom!',
-            isMe: true,
-            time: todayAt(9, 1),
-            isRead: true),
-        Message(
-            text: 'Flutter bo‘yicha amaliy ish tayyormi?',
-            isMe: false,
-            time: todayAt(9, 2)),
-        Message(
-            text: 'Ha, hozir ishlayapman.',
-            isMe: true,
-            time: todayAt(9, 3),
-            isRead: true),
-        Message(
-            text: 'Zo‘r! Tayyor bo‘lsa menga ham tashlab yubor 🙂',
-            isMe: false,
-            time: todayAt(9, 5)),
+        newMessage('Assalomu alaykum!', false, at: at(0, 9, 0)),
+        newMessage('Va alaykum assalom!', true, at: at(0, 9, 1), read: true),
+        newMessage('Flutter bo‘yicha amaliy ish tayyormi?', false,
+            at: at(0, 9, 2)),
+        newMessage('Ha, hozir ishlayapman.', true, at: at(0, 9, 3), read: true),
       ],
     ),
     Contact(
-      name: 'ATS 23-07 guruhi',
-      color: const Color(0xFF0EA5E9),
-      status: '28 a’zo',
-      unread: 3,
+      id: 'c2',
+      firstName: 'Madina',
+      lastName: 'Yusupova',
+      phone: '935554433',
+      colorIndex: 6,
+      online: true,
+      unread: 2,
       messages: [
-        Message(
-            text: 'Ertaga 1-juftlik bo‘lmaydi', isMe: false, time: todayAt(8, 10)),
-        Message(
-            text: 'Amaliy ishni kim topshirdi?',
-            isMe: false,
-            time: todayAt(8, 25)),
-        Message(
-            text: 'Men bugun topshiraman', isMe: false, time: todayAt(8, 40)),
+        newMessage('Salom! Ertaga darsga kelasanmi?', false, at: at(0, 8, 40)),
+        newMessage('Kutubxonaga kitobni ham olib kel 📚', false,
+            at: at(0, 8, 41)),
       ],
     ),
     Contact(
-      name: 'Sardor Karimov',
-      color: const Color(0xFF10B981),
-      status: 'yaqinda tarmoqda edi',
+      id: 'c3',
+      firstName: 'Sardor',
+      lastName: 'Karimov',
+      phone: '941112233',
+      colorIndex: 3,
       messages: [
-        Message(
-            text: 'Kechqurun futbolga chiqamizmi?',
-            isMe: false,
-            time: todayAt(7, 30)),
-        Message(
-            text: 'Albatta, soat 7 da',
-            isMe: true,
-            time: todayAt(7, 45),
-            isRead: true),
+        newMessage('Kechqurun futbolga chiqamizmi? ⚽', false,
+            at: at(1, 18, 30)),
+        newMessage('Albatta, soat 7 da', true, at: at(1, 18, 45), read: true),
       ],
     ),
     Contact(
-      name: 'Madina Yusupova',
-      color: const Color(0xFFF43F5E),
-      status: 'Online',
-      messages: [
-        Message(
-            text: 'Kutubxonaga kitobni qaytardingmi?',
-            isMe: false,
-            time: todayAt(6, 50)),
-        Message(
-            text: 'Ha, kecha qaytardim', isMe: true, time: todayAt(6, 55)),
-      ],
-    ),
-    Contact(
-      name: 'Jasur Aliyev',
-      color: const Color(0xFFF59E0B),
-      status: 'yaqinda tarmoqda edi',
-      messages: [],
+      id: 'c4',
+      firstName: 'Jasur',
+      lastName: 'Aliyev',
+      phone: '977778899',
+      colorIndex: 1,
     ),
   ];
 }
 
-const List<String> kAutoReplies = [
-  'Tushunarli 👍',
-  'Zo‘r, rahmat!',
-  'Hozir band edim, keyinroq yozaman',
-  'Ha, albatta 🙂',
-  'Qiziq ekan!',
-  'Kelishdik 🤝',
-  'Ajoyib, davom ettiramiz',
-  'Ok, ko‘rib chiqaman',
-];
+// =====================================================================
+// ILOVA
+// =====================================================================
+ThemeData buildTheme(bool dark) {
+  final scheme = ColorScheme.fromSeed(
+    seedColor: TgColors.primary,
+    brightness: dark ? Brightness.dark : Brightness.light,
+  ).copyWith(primary: TgColors.primary);
 
-// ===================== UMUMIY WIDGETLAR =====================
-class Avatar extends StatelessWidget {
-  const Avatar({
-    super.key,
-    required this.text,
-    required this.color,
-    this.radius = 26,
-    this.online = false,
-  });
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: scheme,
+    scaffoldBackgroundColor: dark ? TgColors.bgDark : Colors.white,
+    appBarTheme: AppBarTheme(
+      backgroundColor: dark ? TgColors.appBarDark : TgColors.appBarLight,
+      foregroundColor: Colors.white,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      titleTextStyle: const TextStyle(
+        color: Colors.white,
+        fontSize: 20,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+    floatingActionButtonTheme: const FloatingActionButtonThemeData(
+      backgroundColor: TgColors.primary,
+      foregroundColor: Colors.white,
+      shape: CircleBorder(),
+    ),
+    drawerTheme: DrawerThemeData(
+      backgroundColor: dark ? TgColors.bgDark : Colors.white,
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: dark ? TgColors.appBarDark : Colors.white,
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: dark ? TgColors.appBarDark : Colors.white,
+    ),
+  );
+}
 
-  final String text;
-  final Color color;
-  final double radius;
-  final bool online;
+class MessengerApp extends StatelessWidget {
+  const MessengerApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        Container(
-          width: radius * 2,
-          height: radius * 2,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: LinearGradient(
-              colors: [color, Color.lerp(color, Colors.white, 0.35)!],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            text,
-            style: TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.bold,
-              fontSize: radius * 0.7,
-            ),
-          ),
-        ),
-        if (online)
-          Positioned(
-            right: 0,
-            bottom: 0,
-            child: Container(
-              width: radius * 0.55,
-              height: radius * 0.55,
-              decoration: BoxDecoration(
-                color: const Color(0xFF22C55E),
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: Theme.of(context).scaffoldBackgroundColor,
-                  width: 2,
-                ),
-              ),
-            ),
-          ),
-      ],
+    return ValueListenableBuilder<bool>(
+      valueListenable: Store.instance.dark,
+      builder: (context, dark, _) {
+        return MaterialApp(
+          debugShowCheckedModeBanner: false,
+          title: 'Simple Messenger',
+          theme: buildTheme(false),
+          darkTheme: buildTheme(true),
+          themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+          home: const HomePage(),
+        );
+      },
     );
   }
 }
 
-// ===================== SPLASH =====================
-class SplashPage extends StatefulWidget {
-  const SplashPage({super.key, required this.onToggleTheme});
+// =====================================================================
+// AVATARLAR
+// =====================================================================
+class Avatar extends StatelessWidget {
+  const Avatar({
+    super.key,
+    required this.contact,
+    this.radius = 27,
+    this.showOnline = true,
+  });
 
-  final VoidCallback onToggleTheme;
-
-  @override
-  State<SplashPage> createState() => _SplashPageState();
-}
-
-class _SplashPageState extends State<SplashPage> {
-  Timer? timer;
-
-  @override
-  void initState() {
-    super.initState();
-    timer = Timer(const Duration(milliseconds: 1800), () {
-      if (!mounted) return;
-      Navigator.of(context).pushReplacement(
-        PageRouteBuilder(
-          transitionDuration: const Duration(milliseconds: 500),
-          pageBuilder: (_, __, ___) =>
-              HomePage(onToggleTheme: widget.onToggleTheme),
-          transitionsBuilder: (_, animation, __, child) =>
-              FadeTransition(opacity: animation, child: child),
-        ),
-      );
-    });
-  }
-
-  @override
-  void dispose() {
-    timer?.cancel();
-    super.dispose();
-  }
+  final Contact contact;
+  final double radius;
+  final bool showOnline;
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(gradient: kGradient),
-        child: Center(
-          child: TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0.6, end: 1.0),
-            duration: const Duration(milliseconds: 900),
-            curve: Curves.easeOutBack,
-            builder: (context, value, child) =>
-                Transform.scale(scale: value, child: child),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 110,
-                  height: 110,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(32),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x33000000),
-                        blurRadius: 24,
-                        offset: Offset(0, 10),
-                      ),
-                    ],
-                  ),
-                  child: const Icon(
-                    Icons.chat_bubble_rounded,
-                    size: 58,
-                    color: kPrimary,
-                  ),
-                ),
-                const SizedBox(height: 24),
-                const Text(
-                  'Simple Messenger',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 28,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'by $kMyName',
-                  style: TextStyle(color: Colors.white70, fontSize: 15),
-                ),
-                const SizedBox(height: 40),
-                const SizedBox(
-                  width: 28,
-                  height: 28,
-                  child: CircularProgressIndicator(
-                    color: Colors.white,
-                    strokeWidth: 2.5,
-                  ),
-                ),
-              ],
+    if (contact.isSelf) {
+      return CircleAvatar(
+        radius: radius,
+        backgroundColor: TgColors.primary,
+        child: Icon(Icons.bookmark, color: Colors.white, size: radius * 0.95),
+      );
+    }
+    final c = contact.color;
+    return SizedBox(
+      width: radius * 2,
+      height: radius * 2,
+      child: Stack(
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                colors: [Color.lerp(c, Colors.white, 0.25)!, c],
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+              ),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              contact.initials,
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
+                fontSize: radius * 0.72,
+              ),
             ),
           ),
-        ),
+          if (showOnline && contact.online)
+            Positioned(
+              right: radius * 0.02,
+              bottom: radius * 0.02,
+              child: Container(
+                width: radius * 0.5,
+                height: radius * 0.5,
+                decoration: BoxDecoration(
+                  color: TgColors.online,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Theme.of(context).scaffoldBackgroundColor,
+                    width: 2.5,
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
 }
 
-// ===================== BOSH SAHIFA (CHATLAR RO'YXATI) =====================
-class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.onToggleTheme});
+class MyAvatar extends StatelessWidget {
+  const MyAvatar({super.key, this.radius = 30});
 
-  final VoidCallback onToggleTheme;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    return CircleAvatar(
+      radius: radius,
+      backgroundColor: Colors.grey.shade400,
+      backgroundImage: const AssetImage(kMyPhoto),
+    );
+  }
+}
+
+// =====================================================================
+// NAVIGATSIYA
+// =====================================================================
+Future<void> openChat(BuildContext context, Contact c,
+    {bool replace = false}) async {
+  c.unread = 0;
+  Store.instance.save();
+  final route = MaterialPageRoute<void>(builder: (_) => ChatPage(contact: c));
+  if (replace) {
+    await Navigator.of(context).pushReplacement(route);
+  } else {
+    await Navigator.of(context).push(route);
+  }
+}
+
+Future<bool> confirmDialog(
+  BuildContext context, {
+  required String title,
+  required String text,
+  required String ok,
+}) async {
+  final res = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      content: Text(text),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Bekor qilish'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          style: TextButton.styleFrom(foregroundColor: Colors.red),
+          child: Text(ok),
+        ),
+      ],
+    ),
+  );
+  return res ?? false;
+}
+
+// =====================================================================
+// BOSH SAHIFA — CHATLAR RO'YXATI
+// =====================================================================
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
 
   @override
   State<HomePage> createState() => _HomePageState();
 }
 
 class _HomePageState extends State<HomePage> {
-  final List<Contact> contacts = createContacts();
-  final TextEditingController searchController = TextEditingController();
+  bool searching = false;
   String query = '';
-
-  List<Contact> get filtered {
-    final list = contacts
-        .where((c) => c.name.toLowerCase().contains(query.toLowerCase()))
-        .toList();
-    list.sort((a, b) {
-      final at = a.lastMessage?.time ?? DateTime(2000);
-      final bt = b.lastMessage?.time ?? DateTime(2000);
-      return bt.compareTo(at);
-    });
-    return list;
-  }
-
-  Future<void> openChat(Contact contact) async {
-    setState(() => contact.unread = 0);
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => ChatPage(contact: contact)),
-    );
-    if (mounted) setState(() {});
-  }
-
-  void newChatDialog() {
-    final nameController = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Yangi chat'),
-        content: TextField(
-          controller: nameController,
-          autofocus: true,
-          textCapitalization: TextCapitalization.words,
-          decoration: InputDecoration(
-            hintText: 'Ism va familiya',
-            prefixIcon: const Icon(Icons.person_outline),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Bekor qilish'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final name = nameController.text.trim();
-              if (name.isEmpty) return;
-              final colors = [
-                const Color(0xFF8B5CF6),
-                const Color(0xFFEC4899),
-                const Color(0xFF14B8A6),
-                const Color(0xFFEF4444),
-                const Color(0xFF3B82F6),
-              ];
-              final contact = Contact(
-                name: name,
-                color: colors[Random().nextInt(colors.length)],
-                status: 'Online',
-                messages: [],
-              );
-              setState(() => contacts.add(contact));
-              Navigator.pop(ctx);
-              openChat(contact);
-            },
-            child: const Text('Yaratish'),
-          ),
-        ],
-      ),
-    );
-  }
+  final TextEditingController searchController = TextEditingController();
 
   @override
   void dispose() {
@@ -467,348 +560,805 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardColor = isDark ? const Color(0xFF1E293B) : Colors.white;
-    final list = filtered;
+  void stopSearch() {
+    setState(() {
+      searching = false;
+      query = '';
+      searchController.clear();
+    });
+  }
 
-    return Scaffold(
-      drawer: buildDrawer(context, isDark),
-      body: Column(
-        children: [
-          // Gradient sarlavha
-          Container(
-            decoration: const BoxDecoration(
-              gradient: kGradient,
-              borderRadius: BorderRadius.vertical(
-                bottom: Radius.circular(28),
+  void chatMenu(Contact c) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Avatar(contact: c, radius: 20, showOnline: false),
+              title: Text(c.name,
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: c.isSelf ? null : Text(formatPhone(c.phone)),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.mark_chat_read_outlined),
+              title: const Text('O‘qilgan deb belgilash'),
+              onTap: () {
+                c.unread = 0;
+                Store.instance.save();
+                Navigator.pop(ctx);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.cleaning_services_outlined),
+              title: const Text('Tarixni tozalash'),
+              onTap: () async {
+                Navigator.pop(ctx);
+                final ok = await confirmDialog(
+                  context,
+                  title: 'Tarixni tozalash',
+                  text: '${c.name} bilan barcha xabarlar o‘chirilsinmi?',
+                  ok: 'Tozalash',
+                );
+                if (ok) {
+                  c.messages.clear();
+                  c.unread = 0;
+                  Store.instance.save();
+                }
+              },
+            ),
+            if (!c.isSelf)
+              ListTile(
+                leading: const Icon(Icons.delete_outline, color: Colors.red),
+                title: const Text('Kontaktni o‘chirish',
+                    style: TextStyle(color: Colors.red)),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final ok = await confirmDialog(
+                    context,
+                    title: 'Kontaktni o‘chirish',
+                    text: '${c.name} va u bilan yozishmalar o‘chirilsinmi?',
+                    ok: 'O‘chirish',
+                  );
+                  if (ok) Store.instance.removeContact(c);
+                },
               ),
-            ),
-            child: SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(8, 4, 16, 20),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        Builder(
-                          builder: (ctx) => IconButton(
-                            icon: const Icon(Icons.menu, color: Colors.white),
-                            onPressed: () => Scaffold.of(ctx).openDrawer(),
-                          ),
-                        ),
-                        const Expanded(
-                          child: Text(
-                            'Simple Messenger',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          icon: Icon(
-                            isDark ? Icons.light_mode : Icons.dark_mode,
-                            color: Colors.white,
-                          ),
-                          onPressed: widget.onToggleTheme,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Padding(
-                      padding: const EdgeInsets.only(left: 8),
-                      child: TextField(
-                        controller: searchController,
-                        onChanged: (v) => setState(() => query = v),
-                        style: const TextStyle(color: Colors.white),
-                        cursorColor: Colors.white,
-                        decoration: InputDecoration(
-                          hintText: 'Qidirish...',
-                          hintStyle: const TextStyle(color: Colors.white70),
-                          prefixIcon:
-                              const Icon(Icons.search, color: Colors.white70),
-                          suffixIcon: query.isEmpty
-                              ? null
-                              : IconButton(
-                                  icon: const Icon(Icons.close,
-                                      color: Colors.white70),
-                                  onPressed: () {
-                                    searchController.clear();
-                                    setState(() => query = '');
-                                  },
-                                ),
-                          filled: true,
-                          fillColor: const Color(0x33FFFFFF),
-                          contentPadding:
-                              const EdgeInsets.symmetric(vertical: 0),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(18),
-                            borderSide: BorderSide.none,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-
-          // Chatlar ro'yxati
-          Expanded(
-            child: list.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.search_off,
-                            size: 64, color: Colors.grey.shade400),
-                        const SizedBox(height: 8),
-                        Text('Hech narsa topilmadi',
-                            style: TextStyle(color: Colors.grey.shade500)),
-                      ],
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 90),
-                    itemCount: list.length,
-                    itemBuilder: (context, i) {
-                      final c = list[i];
-                      final last = c.lastMessage;
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Material(
-                          color: cardColor,
-                          borderRadius: BorderRadius.circular(18),
-                          elevation: isDark ? 0 : 1,
-                          shadowColor: const Color(0x22000000),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(18),
-                            onTap: () => openChat(c),
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Row(
-                                children: [
-                                  Avatar(
-                                    text: c.initials,
-                                    color: c.color,
-                                    online: c.status == 'Online',
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          c.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                            fontSize: 16,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          last == null
-                                              ? 'Hali xabar yo‘q'
-                                              : (last.isMe ? 'Siz: ' : '') +
-                                                  last.text,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: Colors.grey.shade500,
-                                            fontSize: 14,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Text(
-                                        last == null
-                                            ? ''
-                                            : formatTime(last.time),
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: c.unread > 0
-                                              ? kPrimary
-                                              : Colors.grey.shade500,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 6),
-                                      if (c.unread > 0)
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 3),
-                                          decoration: BoxDecoration(
-                                            gradient: kGradient,
-                                            borderRadius:
-                                                BorderRadius.circular(12),
-                                          ),
-                                          child: Text(
-                                            '${c.unread}',
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                        )
-                                      else if (last != null && last.isMe)
-                                        Icon(
-                                          last.isRead
-                                              ? Icons.done_all
-                                              : Icons.done,
-                                          size: 16,
-                                          color: last.isRead
-                                              ? kSecondary
-                                              : Colors.grey,
-                                        ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
-      floatingActionButton: Container(
-        decoration: BoxDecoration(
-          gradient: kGradient,
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x554F46E5),
-              blurRadius: 16,
-              offset: Offset(0, 6),
-            ),
           ],
-        ),
-        child: FloatingActionButton(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          onPressed: newChatDialog,
-          child: const Icon(Icons.edit, color: Colors.white),
         ),
       ),
     );
   }
 
-  Widget buildDrawer(BuildContext context, bool isDark) {
+  @override
+  Widget build(BuildContext context) {
+    final dark = TgColors.isDark(context);
+
+    return PopScope(
+      canPop: !searching,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && searching) stopSearch();
+      },
+      child: Scaffold(
+        drawer: const MainDrawer(),
+        appBar: AppBar(
+          leading: searching
+              ? IconButton(
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: stopSearch,
+                )
+              : null,
+          title: searching
+              ? TextField(
+                  controller: searchController,
+                  autofocus: true,
+                  cursorColor: Colors.white,
+                  style: const TextStyle(color: Colors.white, fontSize: 18),
+                  decoration: const InputDecoration(
+                    hintText: 'Qidirish',
+                    hintStyle: TextStyle(color: Colors.white60),
+                    border: InputBorder.none,
+                  ),
+                  onChanged: (v) => setState(() => query = v.trim()),
+                )
+              : const Text('Simple Messenger'),
+          actions: [
+            if (!searching)
+              IconButton(
+                icon: const Icon(Icons.search),
+                onPressed: () => setState(() => searching = true),
+              )
+            else if (query.isNotEmpty)
+              IconButton(
+                icon: const Icon(Icons.close),
+                onPressed: () {
+                  searchController.clear();
+                  setState(() => query = '');
+                },
+              ),
+          ],
+        ),
+        body: ListenableBuilder(
+          listenable: Store.instance,
+          builder: (context, _) {
+            final q = query.toLowerCase();
+            final chats = Store.instance.sortedChats
+                .where((c) =>
+                    q.isEmpty ||
+                    c.name.toLowerCase().contains(q) ||
+                    c.phone.contains(q.replaceAll(' ', '')))
+                .toList();
+
+            if (chats.isEmpty) {
+              return Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.search_off,
+                        size: 72, color: Colors.grey.shade400),
+                    const SizedBox(height: 8),
+                    Text('Hech narsa topilmadi',
+                        style: TextStyle(color: Colors.grey.shade500)),
+                  ],
+                ),
+              );
+            }
+
+            return ListView.separated(
+              padding: const EdgeInsets.only(bottom: 90),
+              itemCount: chats.length,
+              separatorBuilder: (_, __) => Divider(
+                height: 1,
+                indent: 82,
+                color: dark ? Colors.white10 : Colors.black12,
+              ),
+              itemBuilder: (context, i) => ChatTile(
+                contact: chats[i],
+                onTap: () => openChat(context, chats[i]),
+                onLongPress: () => chatMenu(chats[i]),
+              ),
+            );
+          },
+        ),
+        floatingActionButton: FloatingActionButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const ContactsPage(pickForChat: true),
+            ),
+          ),
+          child: const Icon(Icons.edit),
+        ),
+      ),
+    );
+  }
+}
+
+class ChatTile extends StatelessWidget {
+  const ChatTile({
+    super.key,
+    required this.contact,
+    required this.onTap,
+    required this.onLongPress,
+  });
+
+  final Contact contact;
+  final VoidCallback onTap;
+  final VoidCallback onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = TgColors.isDark(context);
+    final last = contact.last;
+    final grey = dark ? const Color(0xFF7F91A4) : const Color(0xFF8D8E90);
+    final isMine = last != null && last['isMe'] == true;
+
+    String preview;
+    if (last == null) {
+      preview = contact.isSelf ? 'Xabar yo‘q' : formatPhone(contact.phone);
+    } else {
+      preview = last['text'] as String;
+    }
+
+    return InkWell(
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 14, 8),
+        child: Row(
+          children: [
+            Avatar(contact: contact),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          contact.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 16.5,
+                          ),
+                        ),
+                      ),
+                      if (isMine && !contact.isSelf) ...[
+                        Icon(
+                          last?['read'] == true ? Icons.done_all : Icons.done,
+                          size: 17,
+                          color: TgColors.green,
+                        ),
+                        const SizedBox(width: 3),
+                      ],
+                      Text(
+                        last == null ? '' : listTimeLabel(msgDate(last)),
+                        style: TextStyle(fontSize: 13, color: grey),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          preview,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 15, color: grey),
+                        ),
+                      ),
+                      if (contact.unread > 0)
+                        Container(
+                          constraints: const BoxConstraints(minWidth: 22),
+                          height: 22,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          decoration: BoxDecoration(
+                            color: dark
+                                ? const Color(0xFF4FA3E3)
+                                : TgColors.primary,
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            '${contact.unread}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// =====================================================================
+// YON MENYU (Drawer) — Telegram uslubida
+// =====================================================================
+class MainDrawer extends StatelessWidget {
+  const MainDrawer({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = TgColors.isDark(context);
+    final top = MediaQuery.of(context).padding.top;
+
+    void go(Widget page) {
+      Navigator.pop(context);
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+    }
+
+    Widget item(IconData icon, String title, VoidCallback onTap,
+        {Widget? trailing}) {
+      return ListTile(
+        leading: Icon(icon,
+            color: dark ? const Color(0xFF8C99A6) : const Color(0xFF707579)),
+        title: Text(title, style: const TextStyle(fontSize: 15.5)),
+        trailing: trailing,
+        onTap: onTap,
+      );
+    }
+
     return Drawer(
-      child: Column(
+      shape: const RoundedRectangleBorder(),
+      child: ListView(
+        padding: EdgeInsets.zero,
         children: [
           Container(
-            width: double.infinity,
-            decoration: const BoxDecoration(gradient: kGradient),
-            child: SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
-                child: Column(
+            color: TgColors.appBar(context),
+            padding: EdgeInsets.fromLTRB(18, top + 18, 8, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: const BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Avatar(
-                        text: 'NB',
-                        color: kPrimary,
-                        radius: 34,
+                    GestureDetector(
+                      onTap: () => go(const MyProfilePage()),
+                      child: const Hero(
+                        tag: 'my-photo',
+                        child: MyAvatar(radius: 34),
                       ),
                     ),
-                    const SizedBox(height: 14),
-                    const Text(
-                      kMyName,
-                      style: TextStyle(
+                    const Spacer(),
+                    IconButton(
+                      icon: Icon(
+                        dark ? Icons.wb_sunny_outlined : Icons.nightlight_round,
                         color: Colors.white,
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      kMyUsername,
-                      style: TextStyle(color: Colors.white70),
+                      onPressed: Store.instance.toggleDark,
                     ),
                   ],
                 ),
-              ),
+                const SizedBox(height: 14),
+                const Text(
+                  kMyName,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                const Text(
+                  kMyUsername,
+                  style: TextStyle(color: Colors.white70, fontSize: 14),
+                ),
+              ],
             ),
           ),
-          ListTile(
-            leading: const Icon(Icons.person_outline),
-            title: const Text('Mening profilim'),
-            onTap: () {
-              Navigator.pop(context);
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const ProfilePage()),
-              );
-            },
+          const SizedBox(height: 6),
+          item(Icons.account_circle_outlined, 'Mening profilim',
+              () => go(const MyProfilePage())),
+          item(Icons.person_add_alt_1_outlined, 'Yangi kontakt',
+              () => go(const AddContactPage())),
+          item(Icons.contacts_outlined, 'Kontaktlar',
+              () => go(const ContactsPage())),
+          item(Icons.bookmark_border, 'Saqlangan xabarlar', () {
+            Navigator.pop(context);
+            openChat(context, Store.instance.self);
+          }),
+          item(
+            Icons.dark_mode_outlined,
+            'Tungi rejim',
+            Store.instance.toggleDark,
+            trailing: Switch(
+              value: dark,
+              onChanged: (_) => Store.instance.toggleDark(),
+            ),
           ),
-          ListTile(
-            leading: const Icon(Icons.group_add_outlined),
-            title: const Text('Yangi chat'),
-            onTap: () {
-              Navigator.pop(context);
-              newChatDialog();
-            },
-          ),
-          ListTile(
-            leading: Icon(isDark ? Icons.light_mode : Icons.dark_mode),
-            title: Text(isDark ? 'Kunduzgi rejim' : 'Tungi rejim'),
-            onTap: () {
-              Navigator.pop(context);
-              widget.onToggleTheme();
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.info_outline),
-            title: const Text('Ilova haqida'),
-            onTap: () {
-              Navigator.pop(context);
-              showAboutDialog(
-                context: context,
-                applicationName: 'Simple Messenger',
-                applicationVersion: '1.0.0',
-                applicationIcon: const Icon(
-                  Icons.chat_bubble_rounded,
-                  color: kPrimary,
-                  size: 40,
+          Divider(color: dark ? Colors.white10 : Colors.black12),
+          item(Icons.info_outline, 'Ilova haqida', () {
+            Navigator.pop(context);
+            showAboutDialog(
+              context: context,
+              applicationName: 'Simple Messenger',
+              applicationVersion: '2.0.0',
+              applicationIcon: const CircleAvatar(
+                backgroundColor: TgColors.primary,
+                child: Icon(Icons.send, color: Colors.white),
+              ),
+              children: const [
+                Text(
+                  'Flutter freymworki yordamida yaratilgan messenjer.\n\n'
+                  'Muallif: $kMyName\n'
+                  'TATU Samarqand filiali, ATS 23-07',
                 ),
-                children: const [
-                  Text(
-                    'Flutter freymworki yordamida yaratilgan oddiy messenjer.\n\n'
-                    'Muallif: $kMyName\n'
-                    'TATU Samarqand filiali, ATS 23-07',
+              ],
+            );
+          }),
+        ],
+      ),
+    );
+  }
+}
+
+// =====================================================================
+// KONTAKTLAR RO'YXATI
+// =====================================================================
+class ContactsPage extends StatelessWidget {
+  const ContactsPage({super.key, this.pickForChat = false});
+
+  /// true — "Yangi xabar" oynasi (kontakt tanlansa chat ochiladi)
+  final bool pickForChat;
+
+  Future<void> addNew(BuildContext context) async {
+    final c = await Navigator.of(context).push<Contact>(
+      MaterialPageRoute(builder: (_) => const AddContactPage()),
+    );
+    if (c != null && context.mounted) {
+      await openChat(context, c, replace: pickForChat);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = TgColors.isDark(context);
+    final grey = dark ? const Color(0xFF7F91A4) : const Color(0xFF8D8E90);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(pickForChat ? 'Yangi xabar' : 'Kontaktlar'),
+      ),
+      body: ListenableBuilder(
+        listenable: Store.instance,
+        builder: (context, _) {
+          final list = Store.instance.sortedContacts;
+          return ListView(
+            padding: const EdgeInsets.only(bottom: 90),
+            children: [
+              ListTile(
+                leading: const CircleAvatar(
+                  radius: 22,
+                  backgroundColor: Color(0x1A3390EC),
+                  child: Icon(Icons.person_add_alt_1, color: TgColors.primary),
+                ),
+                title: const Text(
+                  'Yangi kontakt',
+                  style: TextStyle(
+                    color: TgColors.primary,
+                    fontWeight: FontWeight.w600,
                   ),
-                ],
-              );
+                ),
+                onTap: () => addNew(context),
+              ),
+              Container(
+                width: double.infinity,
+                color: dark ? const Color(0xFF232E3C) : const Color(0xFFF1F2F6),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: Text(
+                  'Kontaktlar (${list.length})',
+                  style: TextStyle(
+                    color: grey,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13.5,
+                  ),
+                ),
+              ),
+              if (list.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(32),
+                  child: Center(
+                    child: Text('Kontaktlar yo‘q',
+                        style: TextStyle(color: grey)),
+                  ),
+                ),
+              for (final c in list)
+                ListTile(
+                  leading: Avatar(contact: c, radius: 22),
+                  title: Text(c.name,
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text(
+                    c.online
+                        ? 'online'
+                        : '${formatPhone(c.phone)} · yaqinda tarmoqda edi',
+                    style: TextStyle(
+                      color: c.online ? TgColors.primary : grey,
+                    ),
+                  ),
+                  onTap: () {
+                    if (pickForChat) {
+                      openChat(context, c, replace: true);
+                    } else {
+                      Navigator.of(context).push(MaterialPageRoute<void>(
+                        builder: (_) => ContactProfilePage(contact: c),
+                      ));
+                    }
+                  },
+                ),
+            ],
+          );
+        },
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => addNew(context),
+        child: const Icon(Icons.person_add_alt_1),
+      ),
+    );
+  }
+}
+
+// =====================================================================
+// YANGI KONTAKT / TAHRIRLASH (telefon raqam bilan saqlash)
+// =====================================================================
+class AddContactPage extends StatefulWidget {
+  const AddContactPage({super.key, this.edit});
+
+  final Contact? edit;
+
+  @override
+  State<AddContactPage> createState() => _AddContactPageState();
+}
+
+class _AddContactPageState extends State<AddContactPage> {
+  final formKey = GlobalKey<FormState>();
+  late final TextEditingController firstController =
+      TextEditingController(text: widget.edit?.firstName ?? '');
+  late final TextEditingController lastController =
+      TextEditingController(text: widget.edit?.lastName ?? '');
+  late final TextEditingController phoneController =
+      TextEditingController(text: widget.edit?.phone ?? '');
+  late final int colorIndex =
+      widget.edit?.colorIndex ?? Random().nextInt(TgColors.avatars.length);
+
+  @override
+  void dispose() {
+    firstController.dispose();
+    lastController.dispose();
+    phoneController.dispose();
+    super.dispose();
+  }
+
+  void saveContact() {
+    if (!(formKey.currentState?.validate() ?? false)) return;
+    final first = firstController.text.trim();
+    final last = lastController.text.trim();
+    final phone = phoneController.text.trim();
+
+    final edit = widget.edit;
+    if (edit != null) {
+      edit.firstName = first;
+      edit.lastName = last;
+      edit.phone = phone;
+      Store.instance.save();
+      toast(context, 'Kontakt yangilandi');
+      Navigator.pop(context, edit);
+      return;
+    }
+
+    final c = Contact(
+      id: '${DateTime.now().microsecondsSinceEpoch}',
+      firstName: first,
+      lastName: last,
+      phone: phone,
+      colorIndex: colorIndex,
+      online: Random().nextBool(),
+    );
+    Store.instance.addContact(c);
+    toast(context, 'Kontakt saqlandi: ${c.name}');
+    Navigator.pop(context, c);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final preview = Contact(
+      id: 'preview',
+      firstName: firstController.text,
+      lastName: lastController.text,
+      phone: phoneController.text,
+      colorIndex: colorIndex,
+    );
+
+    InputDecoration deco(String label, IconData icon, {String? prefix}) =>
+        InputDecoration(
+          labelText: label,
+          prefixIcon: Icon(icon),
+          prefixText: prefix,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        );
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.edit == null ? 'Yangi kontakt' : 'Tahrirlash'),
+        actions: [
+          IconButton(icon: const Icon(Icons.check), onPressed: saveContact),
+        ],
+      ),
+      body: Form(
+        key: formKey,
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Center(child: Avatar(contact: preview, radius: 46)),
+            const SizedBox(height: 28),
+            TextFormField(
+              controller: firstController,
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.next,
+              decoration: deco('Ism *', Icons.person_outline),
+              onChanged: (_) => setState(() {}),
+              validator: (v) =>
+                  (v == null || v.trim().isEmpty) ? 'Ismni kiriting' : null,
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: lastController,
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.next,
+              decoration: deco('Familiya', Icons.badge_outlined),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: phoneController,
+              keyboardType: TextInputType.phone,
+              textInputAction: TextInputAction.done,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(9),
+              ],
+              decoration: deco('Telefon raqam *', Icons.phone_outlined,
+                      prefix: '+998 ')
+                  .copyWith(hintText: '90 123 45 67'),
+              onFieldSubmitted: (_) => saveContact(),
+              validator: (v) {
+                final p = (v ?? '').trim();
+                if (p.length != 9) return 'Raqam 9 ta raqamdan iborat bo‘lsin';
+                final other = Store.instance.findByPhone(p);
+                if (other != null && other != widget.edit) {
+                  return 'Bu raqam allaqachon saqlangan: ${other.name}';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 28),
+            SizedBox(
+              height: 50,
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: TgColors.primary,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onPressed: saveContact,
+                icon: const Icon(Icons.save_outlined),
+                label: Text(
+                  widget.edit == null ? 'Saqlash va yozish' : 'Saqlash',
+                  style: const TextStyle(fontSize: 16),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// =====================================================================
+// KONTAKT PROFILI
+// =====================================================================
+class ContactProfilePage extends StatefulWidget {
+  const ContactProfilePage(
+      {super.key, required this.contact, this.fromChat = false});
+
+  final Contact contact;
+  final bool fromChat;
+
+  @override
+  State<ContactProfilePage> createState() => _ContactProfilePageState();
+}
+
+class _ContactProfilePageState extends State<ContactProfilePage> {
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.contact;
+    final dark = TgColors.isDark(context);
+    final grey = dark ? const Color(0xFF7F91A4) : const Color(0xFF8D8E90);
+
+    return Scaffold(
+      backgroundColor: dark ? const Color(0xFF0E1621) : const Color(0xFFF1F2F6),
+      appBar: AppBar(
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: () async {
+              await Navigator.of(context).push(MaterialPageRoute<Contact>(
+                builder: (_) => AddContactPage(edit: c),
+              ));
+              if (mounted) setState(() {});
             },
           ),
-          const Spacer(),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              'Simple Messenger v1.0.0',
-              style: TextStyle(color: Colors.grey.shade500, fontSize: 12),
+        ],
+      ),
+      body: ListView(
+        children: [
+          Container(
+            color: TgColors.appBar(context),
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 22),
+            child: Row(
+              children: [
+                Avatar(contact: c, radius: 36),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        c.name,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(c.status,
+                          style: const TextStyle(color: Colors.white70)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            color: dark ? TgColors.bgDark : Colors.white,
+            child: Column(
+              children: [
+                ListTile(
+                  title: Text(formatPhone(c.phone),
+                      style: const TextStyle(fontSize: 16)),
+                  subtitle: Text('Mobil', style: TextStyle(color: grey)),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.chat_bubble_outline,
+                            color: TgColors.primary),
+                        onPressed: () {
+                          if (widget.fromChat) {
+                            Navigator.pop(context);
+                          } else {
+                            openChat(context, c, replace: true);
+                          }
+                        },
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.call_outlined,
+                            color: TgColors.primary),
+                        onPressed: () => toast(context,
+                            'Qo‘ng‘iroq: ${formatPhone(c.phone)} — tez orada'),
+                      ),
+                    ],
+                  ),
+                  onLongPress: () {
+                    Clipboard.setData(
+                        ClipboardData(text: formatPhone(c.phone)));
+                    toast(context, 'Raqam nusxalandi');
+                  },
+                ),
+                Divider(
+                    height: 1,
+                    indent: 16,
+                    color: dark ? Colors.white10 : Colors.black12),
+                ListTile(
+                  title: Text('${c.messages.length} ta xabar'),
+                  subtitle: Text('Yozishmalar', style: TextStyle(color: grey)),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            color: dark ? TgColors.bgDark : Colors.white,
+            child: ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              title: const Text('Kontaktni o‘chirish',
+                  style: TextStyle(color: Colors.red)),
+              onTap: () async {
+                final ok = await confirmDialog(
+                  context,
+                  title: 'Kontaktni o‘chirish',
+                  text: '${c.name} va u bilan yozishmalar o‘chirilsinmi?',
+                  ok: 'O‘chirish',
+                );
+                if (!ok || !context.mounted) return;
+                Store.instance.removeContact(c);
+                Navigator.of(context).popUntil((r) => r.isFirst);
+              },
             ),
           ),
         ],
@@ -817,102 +1367,321 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-// ===================== PROFIL =====================
-class ProfilePage extends StatelessWidget {
-  const ProfilePage({super.key});
+// =====================================================================
+// MENING PROFILIM (rasm bilan)
+// =====================================================================
+class MyProfilePage extends StatelessWidget {
+  const MyProfilePage({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardColor = isDark ? const Color(0xFF1E293B) : Colors.white;
+    final dark = TgColors.isDark(context);
+    final grey = dark ? const Color(0xFF7F91A4) : const Color(0xFF8D8E90);
 
-    Widget infoTile(IconData icon, String title, String value) {
+    Widget info(String value, String label, {VoidCallback? onTap}) {
       return ListTile(
-        leading: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: const Color(0x1A4F46E5),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(icon, color: kPrimary),
-        ),
-        title: Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
-        subtitle: Text(title),
+        title: Text(value, style: const TextStyle(fontSize: 16)),
+        subtitle: Text(label, style: TextStyle(color: grey)),
+        onTap: onTap,
       );
     }
 
     return Scaffold(
-      body: Column(
-        children: [
-          Container(
-            width: double.infinity,
-            decoration: const BoxDecoration(
-              gradient: kGradient,
-              borderRadius: BorderRadius.vertical(
-                bottom: Radius.circular(32),
-              ),
-            ),
-            child: SafeArea(
-              bottom: false,
-              child: Column(
+      backgroundColor: dark ? const Color(0xFF0E1621) : const Color(0xFFF1F2F6),
+      body: CustomScrollView(
+        slivers: [
+          SliverAppBar(
+            pinned: true,
+            expandedHeight: 360,
+            flexibleSpace: FlexibleSpaceBar(
+              titlePadding: const EdgeInsetsDirectional.only(
+                  start: 56, bottom: 14, end: 16),
+              title: const Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: IconButton(
-                      icon: const Icon(Icons.arrow_back, color: Colors.white),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: const BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Avatar(text: 'NB', color: kPrimary, radius: 48),
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
+                  Text(
                     kMyName,
                     style: TextStyle(
                       color: Colors.white,
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  const Text('Online',
-                      style: TextStyle(color: Colors.white70)),
-                  const SizedBox(height: 28),
+                  Text(
+                    'online',
+                    style: TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
                 ],
+              ),
+              background: GestureDetector(
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const PhotoPage()),
+                ),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    const Hero(
+                      tag: 'my-photo',
+                      child: Image(
+                        image: AssetImage(kMyPhoto),
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.black.withValues(alpha: 0.25),
+                            Colors.transparent,
+                            Colors.black.withValues(alpha: 0.55),
+                          ],
+                          stops: const [0, 0.45, 1],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-          const SizedBox(height: 16),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Material(
-              color: cardColor,
-              borderRadius: BorderRadius.circular(20),
+          SliverToBoxAdapter(
+            child: Container(
+              color: dark ? TgColors.bgDark : Colors.white,
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  infoTile(Icons.alternate_email, 'Foydalanuvchi nomi',
-                      kMyUsername),
-                  infoTile(Icons.school_outlined, 'O‘qish joyi',
-                      'TATU Samarqand filiali'),
-                  infoTile(Icons.groups_outlined, 'Guruh', 'ATS 23-07'),
-                  infoTile(Icons.code, 'Yo‘nalish', 'Kompyuter injiniringi'),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 14, 16, 4),
+                    child: Text(
+                      'Ma’lumot',
+                      style: TextStyle(
+                        color: TgColors.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  info(kMyUsername, 'Foydalanuvchi nomi', onTap: () {
+                    Clipboard.setData(const ClipboardData(text: kMyUsername));
+                    toast(context, 'Foydalanuvchi nomi nusxalandi');
+                  }),
+                  info('Kompyuter injiniringi talabasi 👨‍💻', 'Bio'),
+                  info('TATU Samarqand filiali', 'O‘qish joyi'),
+                  info('ATS 23-07', 'Guruh'),
+                  info('Python · Django · FastAPI · Flutter', 'Ko‘nikmalar'),
                 ],
               ),
             ),
           ),
+          SliverToBoxAdapter(
+            child: Container(
+              margin: const EdgeInsets.only(top: 12),
+              color: dark ? TgColors.bgDark : Colors.white,
+              child: ListTile(
+                leading: const Icon(Icons.bookmark_border,
+                    color: TgColors.primary),
+                title: const Text('Saqlangan xabarlar'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => openChat(context, Store.instance.self),
+              ),
+            ),
+          ),
+          const SliverToBoxAdapter(child: SizedBox(height: 40)),
         ],
       ),
     );
   }
 }
 
-// ===================== CHAT SAHIFASI =====================
+class PhotoPage extends StatelessWidget {
+  const PhotoPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        title: const Text(kMyName, style: TextStyle(fontSize: 17)),
+      ),
+      body: Center(
+        child: InteractiveViewer(
+          maxScale: 4,
+          child: const Hero(
+            tag: 'my-photo',
+            child: Image(image: AssetImage(kMyPhoto), fit: BoxFit.contain),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// =====================================================================
+// CHAT FONI (Telegram uslubidagi naqsh)
+// =====================================================================
+class ChatBackground extends StatelessWidget {
+  const ChatBackground({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = TgColors.isDark(context);
+    return RepaintBoundary(
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: dark
+              ? null
+              : const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color(0xFFD5E3BD),
+                    Color(0xFFB4CE96),
+                    Color(0xFF8FB98C),
+                  ],
+                ),
+          color: dark ? TgColors.chatBgDark : null,
+        ),
+        child: CustomPaint(
+          painter: DoodlePainter(
+            color: dark
+                ? Colors.white.withValues(alpha: 0.035)
+                : Colors.white.withValues(alpha: 0.28),
+          ),
+          size: Size.infinite,
+        ),
+      ),
+    );
+  }
+}
+
+class DoodlePainter extends CustomPainter {
+  DoodlePainter({required this.color});
+
+  final Color color;
+
+  static const List<IconData> icons = [
+    Icons.chat_bubble_outline,
+    Icons.favorite_border,
+    Icons.star_border,
+    Icons.music_note,
+    Icons.cake_outlined,
+    Icons.pets,
+    Icons.sports_soccer,
+    Icons.local_cafe_outlined,
+    Icons.camera_alt_outlined,
+    Icons.emoji_emotions_outlined,
+    Icons.flight_outlined,
+    Icons.lightbulb_outline,
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const step = 64.0;
+    var i = 0;
+    for (double y = 10; y < size.height + step; y += step) {
+      final row = (y / step).floor();
+      for (double x = (row.isEven ? 8.0 : 40.0); x < size.width + step; x += step) {
+        final icon = icons[i % icons.length];
+        i += 7;
+        final tp = TextPainter(
+          text: TextSpan(
+            text: String.fromCharCode(icon.codePoint),
+            style: TextStyle(
+              fontFamily: icon.fontFamily,
+              package: icon.fontPackage,
+              fontSize: 24,
+              color: color,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        canvas.save();
+        canvas.translate(x, y);
+        canvas.rotate(((i % 5) - 2) * 0.18);
+        tp.paint(canvas, Offset.zero);
+        canvas.restore();
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant DoodlePainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
+// =====================================================================
+// XABAR PUFAKCHASI (dumli)
+// =====================================================================
+class BubblePainter extends CustomPainter {
+  BubblePainter({
+    required this.color,
+    required this.isMe,
+    required this.shadow,
+  });
+
+  final Color color;
+  final bool isMe;
+  final bool shadow;
+
+  static const double tail = 6;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    const r = Radius.circular(16);
+    const s = Radius.circular(5);
+    final paint = Paint()..color = color;
+
+    final body = isMe
+        ? RRect.fromRectAndCorners(
+            Rect.fromLTWH(0, 0, w - tail, h),
+            topLeft: r,
+            topRight: r,
+            bottomLeft: r,
+            bottomRight: s,
+          )
+        : RRect.fromRectAndCorners(
+            Rect.fromLTWH(tail, 0, w - tail, h),
+            topLeft: r,
+            topRight: r,
+            bottomLeft: s,
+            bottomRight: r,
+          );
+
+    final tailPath = Path();
+    if (isMe) {
+      tailPath
+        ..moveTo(w - tail - 2, h - 14)
+        ..quadraticBezierTo(w - tail, h - 3, w, h)
+        ..lineTo(w - tail - 10, h)
+        ..close();
+    } else {
+      tailPath
+        ..moveTo(tail + 2, h - 14)
+        ..quadraticBezierTo(tail, h - 3, 0, h)
+        ..lineTo(tail + 10, h)
+        ..close();
+    }
+
+    if (shadow) {
+      canvas.drawShadow(Path()..addRRect(body), Colors.black, 0.8, false);
+    }
+    canvas.drawRRect(body, paint);
+    canvas.drawPath(tailPath, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant BubblePainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.isMe != isMe;
+}
+
+// =====================================================================
+// CHAT SAHIFASI
+// =====================================================================
 class ChatPage extends StatefulWidget {
   const ChatPage({super.key, required this.contact});
 
@@ -925,19 +1694,39 @@ class ChatPage extends StatefulWidget {
 class _ChatPageState extends State<ChatPage> {
   final TextEditingController controller = TextEditingController();
   final ScrollController scrollController = ScrollController();
+  final FocusNode focusNode = FocusNode();
   final Random random = Random();
+  final List<Timer> timers = [];
 
   bool isTyping = false;
   bool showEmoji = false;
   bool hasText = false;
-  final List<Timer> timers = [];
+  bool showScrollDown = false;
+  Map<String, dynamic>? replyTo;
 
   static const List<String> emojis = [
-    '😀', '😂', '😍', '🥰', '😎', '🤔', '😢', '😡',
-    '👍', '👏', '🙏', '💪', '🔥', '❤️', '🎉', '✅',
+    '😀', '😂', '🤣', '😊', '😍', '🥰', '😘', '😎',
+    '🤔', '😴', '😢', '😭', '😡', '🤯', '🥳', '😇',
+    '👍', '👎', '👏', '🙏', '💪', '🤝', '👋', '✌️',
+    '❤️', '🔥', '⭐', '🎉', '✅', '❌', '💯', '📌',
+    '📚', '💻', '📱', '⚽', '☕', '🍕', '🌙', '☀️',
   ];
 
-  List<Message> get messages => widget.contact.messages;
+  static const List<String> autoReplies = [
+    'Tushunarli 👍',
+    'Zo‘r, rahmat!',
+    'Hozir band edim, keyinroq yozaman',
+    'Ha, albatta 🙂',
+    'Qiziq ekan!',
+    'Kelishdik 🤝',
+    'Ok, ko‘rib chiqaman',
+    'To‘g‘ri aytasan',
+  ];
+
+  Contact get c => widget.contact;
+
+  // Chat xabarlari (hujjatdagi kabi List<Map<String, dynamic>>)
+  List<Map<String, dynamic>> get messages => c.messages;
 
   @override
   void initState() {
@@ -946,144 +1735,16 @@ class _ChatPageState extends State<ChatPage> {
       final v = controller.text.trim().isNotEmpty;
       if (v != hasText) setState(() => hasText = v);
     });
-    scrollToBottom(animated: false);
-  }
-
-  void scrollToBottom({bool animated = true}) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    scrollController.addListener(() {
       if (!scrollController.hasClients) return;
-      final pos = scrollController.position.maxScrollExtent;
-      if (animated) {
-        scrollController.animateTo(
-          pos,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      } else {
-        scrollController.jumpTo(pos);
-      }
+      final pos = scrollController.position;
+      final show = pos.maxScrollExtent - pos.pixels > 300;
+      if (show != showScrollDown) setState(() => showScrollDown = show);
     });
-  }
-
-  // Xabar yuborish funksiyasi
-  void sendMessage() {
-    final text = controller.text.trim();
-    if (text.isEmpty) return;
-
-    final msg = Message(text: text, isMe: true, time: DateTime.now());
-    setState(() => messages.add(msg));
-    controller.clear();
-    scrollToBottom();
-
-    // Xabar o'qildi (2 ta ko'k belgi)
-    timers.add(Timer(const Duration(milliseconds: 800), () {
-      if (!mounted) return;
-      setState(() => msg.isRead = true);
-    }));
-
-    // Javob yozilmoqda...
-    timers.add(Timer(const Duration(milliseconds: 1200), () {
-      if (!mounted) return;
-      setState(() => isTyping = true);
-      scrollToBottom();
-    }));
-
-    // Avtomatik javob
-    timers.add(Timer(const Duration(milliseconds: 2800), () {
-      if (!mounted) return;
-      setState(() {
-        isTyping = false;
-        messages.add(Message(
-          text: kAutoReplies[random.nextInt(kAutoReplies.length)],
-          isMe: false,
-          time: DateTime.now(),
-        ));
-      });
-      scrollToBottom();
-    }));
-  }
-
-  void showMessageMenu(Message m) {
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 8),
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.grey.shade400,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.copy),
-              title: const Text('Nusxa olish'),
-              onTap: () {
-                Clipboard.setData(ClipboardData(text: m.text));
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Xabar nusxalandi'),
-                    behavior: SnackBarBehavior.floating,
-                  ),
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete_outline, color: Colors.red),
-              title: const Text(
-                'O‘chirish',
-                style: TextStyle(color: Colors.red),
-              ),
-              onTap: () {
-                setState(() => messages.remove(m));
-                Navigator.pop(ctx);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void clearChat() {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Chatni tozalash'),
-        content: const Text('Barcha xabarlar o‘chirilsinmi?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Yo‘q'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () {
-              setState(() => messages.clear());
-              Navigator.pop(ctx);
-            },
-            child: const Text('Ha, o‘chirish'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void comingSoon(String feature) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$feature — tez orada'),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    focusNode.addListener(() {
+      if (focusNode.hasFocus && showEmoji) setState(() => showEmoji = false);
+    });
+    scrollToBottom(animated: false);
   }
 
   @override
@@ -1093,173 +1754,503 @@ class _ChatPageState extends State<ChatPage> {
     }
     controller.dispose();
     scrollController.dispose();
+    focusNode.dispose();
     super.dispose();
   }
 
-  // Xabar oynasini yaratish
-  Widget buildMessage(Message m, bool isDark) {
-    final isMe = m.isMe;
-    return GestureDetector(
-      onLongPress: () => showMessageMenu(m),
-      child: Align(
-        alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 4),
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-          constraints: BoxConstraints(
-            maxWidth: MediaQuery.of(context).size.width * 0.75,
-          ),
-          decoration: BoxDecoration(
-            gradient: isMe ? kGradient : null,
-            color: isMe
-                ? null
-                : (isDark ? const Color(0xFF1E293B) : Colors.white),
-            borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(18),
-              topRight: const Radius.circular(18),
-              bottomLeft: Radius.circular(isMe ? 18 : 4),
-              bottomRight: Radius.circular(isMe ? 4 : 18),
+  // Chat ro'yxatini oxiriga siljitish
+  void scrollToBottom({bool animated = true}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!scrollController.hasClients) return;
+      final max = scrollController.position.maxScrollExtent;
+      if (animated) {
+        scrollController.animateTo(
+          max,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      } else {
+        scrollController.jumpTo(max);
+      }
+    });
+  }
+
+  // Xabar yuborish funksiyasi
+  void sendMessage() {
+    String text = controller.text.trim();
+    if (text.isEmpty) return; // bo'sh xabar yuborilmaydi
+
+    final reply = replyTo;
+    setState(() {
+      messages.add(newMessage(
+        text,
+        true,
+        read: c.isSelf,
+        reply: reply?['text'] as String?,
+        replyName: reply == null
+            ? null
+            : (reply['isMe'] == true ? 'Siz' : c.name),
+      ));
+      replyTo = null;
+    });
+
+    controller.clear();
+    Store.instance.save();
+    scrollToBottom();
+
+    if (!c.isSelf) simulateReply(text);
+  }
+
+  String makeReply(String text) {
+    final t = text.toLowerCase();
+    if (t.contains('salom') || t.contains('assalom')) {
+      return 'Va alaykum assalom! 😊';
+    }
+    if (t.contains('qalay') ||
+        t.contains('yaxshimi') ||
+        t.contains('qandaysan')) {
+      return 'Yaxshi, rahmat! O‘zing qalaysan?';
+    }
+    if (t.contains('rahmat')) return 'Arzimaydi 🙂';
+    if (t.contains('flutter') || t.contains('amaliy')) {
+      return 'Flutter zo‘r narsa ekan, men ham o‘rganyapman 💪';
+    }
+    if (t.contains('xayr')) return 'Xayr, ko‘rishguncha! 👋';
+    if (t.endsWith('?')) {
+      const answers = [
+        'Ha, albatta 👍',
+        'Hozircha bilmayman 🤔',
+        'Keyinroq aytaman',
+        'Menimcha, ha',
+      ];
+      return answers[random.nextInt(answers.length)];
+    }
+    return autoReplies[random.nextInt(autoReplies.length)];
+  }
+
+  // Suhbatdosh javobini simulyatsiya qilish
+  void simulateReply(String text) {
+    timers.add(Timer(const Duration(milliseconds: 800), () {
+      if (!mounted) return;
+      setState(() {
+        for (final m in messages) {
+          if (m['isMe'] == true) m['read'] = true;
+        }
+        c.online = true;
+      });
+      Store.instance.save();
+    }));
+
+    timers.add(Timer(const Duration(milliseconds: 1300), () {
+      if (!mounted) return;
+      setState(() => isTyping = true);
+      scrollToBottom();
+    }));
+
+    final delay = 2600 + min(text.length * 30, 1500);
+    timers.add(Timer(Duration(milliseconds: delay), () {
+      if (!mounted) return;
+      setState(() {
+        isTyping = false;
+        messages.add(newMessage(makeReply(text), false));
+      });
+      Store.instance.save();
+      scrollToBottom();
+    }));
+  }
+
+  void messageMenu(Map<String, dynamic> m) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.reply),
+              title: const Text('Javob berish'),
+              onTap: () {
+                Navigator.pop(ctx);
+                setState(() => replyTo = m);
+                focusNode.requestFocus();
+              },
             ),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x14000000),
-                blurRadius: 6,
-                offset: Offset(0, 2),
+            ListTile(
+              leading: const Icon(Icons.copy),
+              title: const Text('Nusxa olish'),
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: m['text'] as String));
+                Navigator.pop(ctx);
+                toast(context, 'Xabar nusxalandi');
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              title: const Text('O‘chirish',
+                  style: TextStyle(color: Colors.red)),
+              onTap: () {
+                Navigator.pop(ctx);
+                setState(() {
+                  messages.remove(m);
+                  if (identical(replyTo, m)) replyTo = null;
+                });
+                Store.instance.save();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> clearHistory() async {
+    final ok = await confirmDialog(
+      context,
+      title: 'Tarixni tozalash',
+      text: 'Barcha xabarlar o‘chirilsinmi?',
+      ok: 'Tozalash',
+    );
+    if (!ok) return;
+    setState(() => messages.clear());
+    Store.instance.save();
+  }
+
+  Future<void> deleteContact() async {
+    final ok = await confirmDialog(
+      context,
+      title: 'Kontaktni o‘chirish',
+      text: '${c.name} va u bilan yozishmalar o‘chirilsinmi?',
+      ok: 'O‘chirish',
+    );
+    if (!ok || !mounted) return;
+    Store.instance.removeContact(c);
+    Navigator.of(context).pop();
+  }
+
+  void openProfile() {
+    if (c.isSelf) return;
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(
+          builder: (_) => ContactProfilePage(contact: c, fromChat: true),
+        ))
+        .then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  // Xabar oynasini yaratish
+  Widget buildMessage(Map<String, dynamic> message) {
+    final dark = TgColors.isDark(context);
+    bool isMe = message['isMe'] == true;
+    final read = message['read'] == true;
+    final reply = message['reply'] as String?;
+
+    final bubbleColor = isMe
+        ? (dark ? TgColors.outDark : TgColors.outLight)
+        : (dark ? TgColors.inDark : Colors.white);
+    final textColor = dark ? Colors.white : Colors.black87;
+    final timeColor = isMe
+        ? (dark ? const Color(0xFF7DA8D3) : const Color(0xFF5DAA5C))
+        : (dark ? const Color(0xFF6D7F8F) : const Color(0xFFA0ACB6));
+    final replyColor = isMe
+        ? (dark ? Colors.white : TgColors.green)
+        : TgColors.primary;
+
+    return Align(
+      alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * 0.8,
+        ),
+        child: GestureDetector(
+          onLongPress: () => messageMenu(message),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: CustomPaint(
+              painter: BubblePainter(
+                color: bubbleColor,
+                isMe: isMe,
+                shadow: !dark,
               ),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                m.text,
-                style: TextStyle(
-                  color: isMe
-                      ? Colors.white
-                      : (isDark ? Colors.white : Colors.black87),
-                  fontSize: 16,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  isMe ? 10 : 10 + BubblePainter.tail,
+                  6,
+                  isMe ? 10 + BubblePainter.tail : 10,
+                  6,
                 ),
-              ),
-              const SizedBox(height: 4),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    formatTime(m.time),
-                    style: TextStyle(
-                      color: isMe ? Colors.white70 : Colors.grey,
-                      fontSize: 11,
-                    ),
-                  ),
-                  if (isMe) ...[
-                    const SizedBox(width: 4),
-                    Icon(
-                      m.isRead ? Icons.done_all : Icons.done,
-                      size: 15,
-                      color: Colors.white70,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (reply != null)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 4),
+                        padding: const EdgeInsets.fromLTRB(8, 3, 8, 3),
+                        decoration: BoxDecoration(
+                          color: replyColor.withValues(alpha: 0.12),
+                          border: Border(
+                            left: BorderSide(color: replyColor, width: 3),
+                          ),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              (message['replyName'] as String?) ?? '',
+                              style: TextStyle(
+                                color: replyColor,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                            Text(
+                              reply,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: textColor.withValues(alpha: 0.8),
+                                fontSize: 13.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    Stack(
+                      children: [
+                        Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(
+                                text: message['text'] as String,
+                                style: TextStyle(
+                                  color: textColor,
+                                  fontSize: 16,
+                                  height: 1.3,
+                                ),
+                              ),
+                              WidgetSpan(
+                                child: SizedBox(
+                                  width: isMe ? 64 : 42,
+                                  height: 14,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Positioned(
+                          right: 0,
+                          bottom: 0,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                message['time'] as String,
+                                style: TextStyle(
+                                  color: timeColor,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              if (isMe) ...[
+                                const SizedBox(width: 3),
+                                Icon(
+                                  read ? Icons.done_all : Icons.done,
+                                  size: 16,
+                                  color: timeColor,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ],
-                ],
+                ),
               ),
-            ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget buildTypingBubble(bool isDark) {
+  Widget buildDateChip(String text) {
+    return Center(
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: TgColors.isDark(context)
+              ? const Color(0x991E2C3A)
+              : Colors.black.withValues(alpha: 0.22),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Text(
+          text,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget buildTypingBubble() {
+    final dark = TgColors.isDark(context);
     return Align(
       alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: CustomPaint(
+          painter: BubblePainter(
+            color: dark ? TgColors.inDark : Colors.white,
+            isMe: false,
+            shadow: !dark,
+          ),
+          child: const Padding(
+            padding: EdgeInsets.fromLTRB(20, 13, 14, 13),
+            child: TypingDots(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget buildEmptyState() {
+    return Center(
       child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        margin: const EdgeInsets.all(32),
+        padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF1E293B) : Colors.white,
+          color: Colors.black.withValues(alpha: 0.22),
           borderRadius: BorderRadius.circular(18),
         ),
-        child: const TypingDots(),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              c.isSelf ? '📌' : '👋',
+              style: const TextStyle(fontSize: 48),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              c.isSelf ? 'Saqlangan xabarlar' : 'Hali xabarlar yo‘q',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              c.isSelf
+                  ? 'Eslatma va fikrlaringizni shu yerda saqlang'
+                  : '${c.name}ga birinchi bo‘lib yozing',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white70),
+            ),
+          ],
+        ),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final c = widget.contact;
+    final dark = TgColors.isDark(context);
+    final barColor = dark ? TgColors.appBarDark : Colors.white;
+    final iconGrey = dark ? const Color(0xFF8C99A6) : const Color(0xFF858E99);
+
+    // Sanalar bo'yicha guruhlash
+    final items = <Object>[];
+    String? lastDay;
+    for (var i = 0; i < messages.length; i++) {
+      final d = msgDate(messages[i]);
+      final key = '${d.year}-${d.month}-${d.day}';
+      if (key != lastDay) {
+        items.add(dayLabel(d));
+        lastDay = key;
+      }
+      items.add(messages[i]);
+    }
+
+    final subtitle = isTyping ? 'yozmoqda...' : c.status;
 
     return Scaffold(
       // Yuqori panel
       appBar: AppBar(
-        foregroundColor: Colors.white,
-        flexibleSpace: Container(
-          decoration: const BoxDecoration(gradient: kGradient),
-        ),
         titleSpacing: 0,
-        title: Row(
-          children: [
-            Avatar(
-              text: c.initials,
-              color: c.color,
-              radius: 20,
-              online: c.status == 'Online',
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    c.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 250),
-                    child: Text(
-                      isTyping ? 'yozmoqda...' : c.status,
-                      key: ValueKey(isTyping),
+        title: InkWell(
+          onTap: openProfile,
+          child: Row(
+            children: [
+              Avatar(contact: c, radius: 20, showOnline: false),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      c.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 12,
-                        color: Colors.white70,
+                        fontSize: 17.5,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.videocam_outlined),
-            onPressed: () => comingSoon('Video qo‘ng‘iroq'),
-          ),
-          IconButton(
-            icon: const Icon(Icons.call_outlined),
-            onPressed: () => comingSoon('Qo‘ng‘iroq'),
-          ),
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert),
-            onSelected: (v) {
-              if (v == 'clear') clearChat();
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: 'clear',
-                child: Row(
-                  children: [
-                    Icon(Icons.delete_sweep_outlined),
-                    SizedBox(width: 10),
-                    Text('Chatni tozalash'),
+                    if (subtitle.isNotEmpty)
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: (isTyping || c.online)
+                              ? const Color(0xFFB8DCFF)
+                              : Colors.white70,
+                        ),
+                      ),
                   ],
                 ),
               ),
+            ],
+          ),
+        ),
+        actions: [
+          if (!c.isSelf)
+            IconButton(
+              icon: const Icon(Icons.call),
+              onPressed: () =>
+                  toast(context, 'Qo‘ng‘iroq: ${formatPhone(c.phone)} — tez orada'),
+            ),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert),
+            onSelected: (v) {
+              if (v == 'profile') openProfile();
+              if (v == 'clear') clearHistory();
+              if (v == 'delete') deleteContact();
+            },
+            itemBuilder: (_) => [
+              if (!c.isSelf)
+                const PopupMenuItem(
+                  value: 'profile',
+                  child: Text('Kontaktni ko‘rish'),
+                ),
+              const PopupMenuItem(
+                value: 'clear',
+                child: Text('Tarixni tozalash'),
+              ),
+              if (!c.isSelf)
+                const PopupMenuItem(
+                  value: 'delete',
+                  child: Text('Kontaktni o‘chirish',
+                      style: TextStyle(color: Colors.red)),
+                ),
             ],
           ),
         ],
@@ -1269,212 +2260,213 @@ class _ChatPageState extends State<ChatPage> {
       body: Column(
         children: [
           Expanded(
-            child: GestureDetector(
-              onTap: () {
-                FocusScope.of(context).unfocus();
-                if (showEmoji) setState(() => showEmoji = false);
-              },
-              child: messages.isEmpty && !isTyping
-                  ? Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Avatar(
-                              text: c.initials, color: c.color, radius: 40),
-                          const SizedBox(height: 14),
-                          Text(
-                            'Hali xabarlar yo‘q',
-                            style: TextStyle(
-                              fontSize: 16,
-                              color: Colors.grey.shade500,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '${c.name} ga birinchi bo‘lib yozing 👋',
-                            style: TextStyle(color: Colors.grey.shade500),
-                          ),
-                        ],
+            child: Stack(
+              children: [
+                const Positioned.fill(child: ChatBackground()),
+                GestureDetector(
+                  onTap: () {
+                    FocusScope.of(context).unfocus();
+                    if (showEmoji) setState(() => showEmoji = false);
+                  },
+                  child: (messages.isEmpty && !isTyping)
+                      ? buildEmptyState()
+                      : ListView.builder(
+                          controller: scrollController,
+                          padding: const EdgeInsets.fromLTRB(8, 6, 8, 10),
+                          itemCount: items.length + 1,
+                          itemBuilder: (context, index) {
+                            if (index == items.length) {
+                              return isTyping
+                                  ? buildTypingBubble()
+                                  : const SizedBox.shrink();
+                            }
+                            final item = items[index];
+                            if (item is String) return buildDateChip(item);
+                            return buildMessage(
+                                item as Map<String, dynamic>);
+                          },
+                        ),
+                ),
+                if (showScrollDown)
+                  Positioned(
+                    right: 12,
+                    bottom: 12,
+                    child: Material(
+                      color: barColor,
+                      shape: const CircleBorder(),
+                      elevation: 3,
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () => scrollToBottom(),
+                        child: Padding(
+                          padding: const EdgeInsets.all(10),
+                          child: Icon(Icons.keyboard_arrow_down,
+                              color: iconGrey),
+                        ),
                       ),
-                    )
-                  : ListView.builder(
-                      controller: scrollController,
-                      padding: const EdgeInsets.all(12),
-                      itemCount: messages.length + 2,
-                      itemBuilder: (context, index) {
-                        if (index == 0) {
-                          return Center(
-                            child: Container(
-                              margin: const EdgeInsets.only(bottom: 8),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 12, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: isDark
-                                    ? const Color(0xFF1E293B)
-                                    : const Color(0xFFE2E8F0),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: const Text(
-                                'Bugun',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ),
-                          );
-                        }
-                        if (index == messages.length + 1) {
-                          return isTyping
-                              ? buildTypingBubble(isDark)
-                              : const SizedBox.shrink();
-                        }
-                        return buildMessage(messages[index - 1], isDark);
-                      },
                     ),
+                  ),
+              ],
+            ),
+          ),
+
+          // Javob berilayotgan xabar paneli
+          if (replyTo != null)
+            Container(
+              color: barColor,
+              padding: const EdgeInsets.fromLTRB(12, 6, 4, 0),
+              child: Row(
+                children: [
+                  const Icon(Icons.reply, color: TgColors.primary),
+                  const SizedBox(width: 10),
+                  Container(width: 2, height: 36, color: TgColors.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          replyTo!['isMe'] == true ? 'Siz' : c.name,
+                          style: const TextStyle(
+                            color: TgColors.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          replyTo!['text'] as String,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: Icon(Icons.close, color: iconGrey),
+                    onPressed: () => setState(() => replyTo = null),
+                  ),
+                ],
+              ),
+            ),
+
+          // Xabar yozish qismi
+          Container(
+            color: barColor,
+            child: SafeArea(
+              top: false,
+              bottom: !showEmoji,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  IconButton(
+                    icon: Icon(
+                      showEmoji
+                          ? Icons.keyboard_outlined
+                          : Icons.emoji_emotions_outlined,
+                      color: iconGrey,
+                    ),
+                    onPressed: () {
+                      if (showEmoji) {
+                        setState(() => showEmoji = false);
+                        focusNode.requestFocus();
+                      } else {
+                        FocusScope.of(context).unfocus();
+                        setState(() => showEmoji = true);
+                      }
+                    },
+                  ),
+                  Expanded(
+                    child: TextField(
+                      controller: controller,
+                      focusNode: focusNode,
+                      minLines: 1,
+                      maxLines: 5,
+                      keyboardType: TextInputType.text,
+                      textInputAction: TextInputAction.send,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: InputDecoration(
+                        hintText: 'Xabar yozing...',
+                        hintStyle: TextStyle(color: iconGrey),
+                        border: InputBorder.none,
+                        contentPadding:
+                            const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      // Enter / "Yuborish" tugmasi xabarni yuboradi
+                      onSubmitted: (_) {
+                        sendMessage();
+                      },
+                      onEditingComplete: () {},
+                    ),
+                  ),
+                  if (!hasText)
+                    IconButton(
+                      icon: Transform.rotate(
+                        angle: 0.6,
+                        child: Icon(Icons.attach_file, color: iconGrey),
+                      ),
+                      onPressed: () => toast(context, 'Fayl yuborish — tez orada'),
+                    ),
+                  // Xabar yuborish tugmasi
+                  hasText
+                      ? IconButton(
+                          onPressed: sendMessage,
+                          icon: const Icon(
+                            Icons.send,
+                            color: TgColors.primary,
+                          ),
+                        )
+                      : IconButton(
+                          onPressed: () =>
+                              toast(context, 'Ovozli xabar — tez orada'),
+                          icon: Icon(Icons.mic_none, color: iconGrey),
+                        ),
+                ],
+              ),
             ),
           ),
 
           // Emoji paneli
-          AnimatedSize(
-            duration: const Duration(milliseconds: 200),
-            child: showEmoji
-                ? Container(
-                    height: 110,
-                    color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                    child: GridView.count(
-                      crossAxisCount: 8,
-                      padding: const EdgeInsets.all(8),
-                      children: emojis
-                          .map(
-                            (e) => InkWell(
-                              borderRadius: BorderRadius.circular(10),
-                              onTap: () {
-                                controller.text += e;
-                                controller.selection =
-                                    TextSelection.fromPosition(
-                                  TextPosition(offset: controller.text.length),
-                                );
-                              },
-                              child: Center(
-                                child: Text(e,
-                                    style: const TextStyle(fontSize: 24)),
-                              ),
-                            ),
-                          )
-                          .toList(),
-                    ),
-                  )
-                : const SizedBox.shrink(),
-          ),
-
-          // Xabar yozish qismi
-          Container(
-            color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF4F6FB),
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-                child: Row(
+          if (showEmoji)
+            Container(
+              height: 250,
+              color: barColor,
+              child: SafeArea(
+                top: false,
+                child: GridView.count(
+                  crossAxisCount: 8,
+                  padding: const EdgeInsets.all(6),
                   children: [
-                    Expanded(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color:
-                              isDark ? const Color(0xFF1E293B) : Colors.white,
-                          borderRadius: BorderRadius.circular(26),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x14000000),
-                              blurRadius: 8,
-                              offset: Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          children: [
-                            IconButton(
-                              icon: Icon(
-                                showEmoji
-                                    ? Icons.keyboard
-                                    : Icons.emoji_emotions_outlined,
-                                color: Colors.grey,
-                              ),
-                              onPressed: () {
-                                FocusScope.of(context).unfocus();
-                                setState(() => showEmoji = !showEmoji);
-                              },
-                            ),
-                            Expanded(
-                              child: TextField(
-                                controller: controller,
-                                minLines: 1,
-                                maxLines: 4,
-                                textCapitalization:
-                                    TextCapitalization.sentences,
-                                onTap: () {
-                                  if (showEmoji) {
-                                    setState(() => showEmoji = false);
-                                  }
-                                },
-                                decoration: const InputDecoration(
-                                  hintText: 'Xabar yozing...',
-                                  border: InputBorder.none,
-                                  contentPadding:
-                                      EdgeInsets.symmetric(vertical: 12),
-                                ),
-                                onSubmitted: (_) => sendMessage(),
-                              ),
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.attach_file,
-                                  color: Colors.grey),
-                              onPressed: () => comingSoon('Fayl yuborish'),
-                            ),
-                          ],
+                    for (final e in emojis)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () {
+                          final sel = controller.selection;
+                          final text = controller.text;
+                          final start = sel.isValid ? sel.start : text.length;
+                          final end = sel.isValid ? sel.end : text.length;
+                          final newText = text.replaceRange(start, end, e);
+                          controller.value = TextEditingValue(
+                            text: newText,
+                            selection: TextSelection.collapsed(
+                                offset: start + e.length),
+                          );
+                        },
+                        child: Center(
+                          child: Text(e, style: const TextStyle(fontSize: 26)),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    GestureDetector(
-                      onTap: hasText
-                          ? sendMessage
-                          : () => comingSoon('Ovozli xabar'),
-                      child: Container(
-                        width: 50,
-                        height: 50,
-                        decoration: const BoxDecoration(
-                          gradient: kGradient,
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Color(0x554F46E5),
-                              blurRadius: 10,
-                              offset: Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 200),
-                          transitionBuilder: (child, anim) =>
-                              ScaleTransition(scale: anim, child: child),
-                          child: Icon(
-                            hasText ? Icons.send_rounded : Icons.mic,
-                            key: ValueKey(hasText),
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
                   ],
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
   }
 }
 
-// ===================== "YOZMOQDA..." ANIMATSIYASI =====================
+// =====================================================================
+// "YOZMOQDA..." ANIMATSIYASI
+// =====================================================================
 class TypingDots extends StatefulWidget {
   const TypingDots({super.key});
 
@@ -1486,7 +2478,7 @@ class _TypingDotsState extends State<TypingDots>
     with SingleTickerProviderStateMixin {
   late final AnimationController anim = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1000),
+    duration: const Duration(milliseconds: 1100),
   )..repeat();
 
   @override
@@ -1503,18 +2495,16 @@ class _TypingDotsState extends State<TypingDots>
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: List.generate(3, (i) {
-            final t = (anim.value - i * 0.2) % 1.0;
-            final double dy = -4.0 * max(0.0, sin(t * pi));
-            return Transform.translate(
-              offset: Offset(0, dy),
-              child: Container(
-                margin: const EdgeInsets.symmetric(horizontal: 2),
-                width: 8,
-                height: 8,
-                decoration: const BoxDecoration(
-                  color: kPrimary,
-                  shape: BoxShape.circle,
-                ),
+            final t = (anim.value - i * 0.18) % 1.0;
+            final double k = max(0.0, sin(t * pi));
+            return Container(
+              margin: const EdgeInsets.symmetric(horizontal: 2.5),
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: const Color(0xFF8D9BA8)
+                    .withValues(alpha: 0.4 + 0.6 * k),
+                shape: BoxShape.circle,
               ),
             );
           }),
