@@ -1847,7 +1847,7 @@ class _ChatPageState extends State<ChatPage> {
       scrollToBottom();
     }));
 
-    final delay = 2600 + min(text.length * 30, 1500);
+    final int delay = 2600 + min<int>(text.length * 30, 1500);
     timers.add(Timer(Duration(milliseconds: delay), () {
       if (!mounted) return;
       setState(() {
