@@ -22,6 +22,11 @@ jobs:
         with:
           channel: stable
 
+      - name: Doimiy imzo kaliti
+        run: |
+          mkdir -p ~/.android
+          cp ci/debug.keystore ~/.android/debug.keystore
+
       - name: Android papkasini yaratish
         run: |
           flutter create --org com.nodirdev --project-name simple_messenger --platforms android .
@@ -33,15 +38,19 @@ jobs:
           flutter pub get
           flutter build apk --release
           cp build/app/outputs/flutter-apk/app-release.apk Simple_Messenger.apk
+          flutter build apk --release --split-per-abi
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk Simple_Messenger_armeabi-v7a.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk Simple_Messenger_arm64-v8a.apk
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk Simple_Messenger_x86_64.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: Simple-Messenger-APK
-          path: Simple_Messenger.apk
+          path: Simple_Messenger*.apk
 
       - name: Release'ga joylash
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Simple Messenger v1.0.${{ github.run_number }}
-          files: Simple_Messenger.apk
+          tag_name: v2.0.${{ github.run_number }}
+          name: Simple Messenger v2.0.${{ github.run_number }}
+          files: Simple_Messenger*.apk
